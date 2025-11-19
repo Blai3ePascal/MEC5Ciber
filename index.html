@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GRC Simulator: War Room - Remediation & Lessons Learned</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+    
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --panel-bg: #1e293b;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --accent: #8b5cf6;
+            --accent-hover: #7c3aed;
+            --success: #10b981;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+            --border: #334155;
+            
+            --kanban-col-bg: #0f172a;
+            --card-bg: #334155;
+            
+            --term-color: #a78bfa;
+            --term-hover: rgba(139, 92, 246, 0.15);
+
+            --font-main: 'Segoe UI', system-ui, sans-serif;
+            --font-mono: 'Consolas', monospace;
+            --header-height: 60px;
+        }
+
+        [data-theme="light"] {
+            --bg-color: #f8fafc;
+            --panel-bg: #ffffff;
+            --text-main: #0f172a;
+            --text-muted: #64748b;
+            --accent: #7c3aed;
+            --accent-hover: #6d28d9;
+            --border: #e2e8f0;
+            --kanban-col-bg: #f1f5f9;
+            --card-bg: #ffffff;
+            --term-color: #6366f1;
+        }
+
+        * { box-sizing: border-box; transition: background 0.3s, color 0.3s; }
+        body { margin: 0; padding: 0; background-color: var(--bg-color); color: var(--text-main); font-family: var(--font-main); height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+
+        header { height: var(--header-height); background: var(--panel-bg); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 20px; z-index: 10; }
+        .brand { font-weight: 800; font-size: 1.2rem; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+        .brand span { color: var(--accent); font-size: 1.5rem; }
+        .controls { display: flex; gap: 15px; align-items: center; }
+        .badge { background: var(--bg-color); border: 1px solid var(--border); padding: 5px 10px; border-radius: 6px; font-size: 0.9rem; font-weight: 600; font-family: var(--font-mono); }
+        .timer { color: var(--danger); font-weight: bold; animation: pulse 2s infinite; }
+        
+        .theme-toggle-btn {
+            width: 36px; height: 36px; border-radius: 50%; background: var(--bg-color); border: 1px solid var(--border); color: var(--text-main);
+            display: flex; align-items: center; justify-content: center; cursor: pointer;
+        }
+
+        main { flex: 1; display: grid; grid-template-columns: 380px 1fr; gap: 1px; background: var(--border); overflow: hidden; }
+        .panel { background: var(--bg-color); padding: 20px; overflow-y: auto; display: flex; flex-direction: column; }
+        .panel-left { background: var(--panel-bg); border-right: 1px solid var(--border); }
+        .panel-title { font-size: 0.9rem; text-transform: uppercase; letter-spacing: 1.5px; color: var(--text-muted); margin-bottom: 15px; border-bottom: 2px solid var(--border); padding-bottom: 8px; font-weight: 800; }
+
+        .console-container { margin-top: auto; border-top: 1px solid var(--border); padding-top: 15px; }
+        .mini-console { background: #050505; padding: 10px; border-radius: 4px; border: 1px solid #333; font-family: var(--font-mono); font-size: 0.75rem; color: #0f0; height: 80px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; box-shadow: inset 0 0 10px rgba(0,0,0,0.5); }
+        .console-line { margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        .incident-card { background: var(--bg-color); padding: 15px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 20px; }
+        .incident-label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 4px; font-weight: bold; cursor: help; transition: color 0.2s; }
+        .incident-label:hover { color: var(--accent); text-decoration: underline; }
+        .incident-val { font-size: 1rem; font-weight: bold; margin-bottom: 12px; color: var(--text-main); font-family: var(--font-mono); cursor: pointer; border-bottom: 1px dotted var(--border); padding-bottom: 2px; }
+        .incident-val:hover { color: var(--accent); border-bottom-color: var(--accent); }
+        
+        .vuln-tag { display: inline-block; background: rgba(239, 68, 68, 0.15); color: var(--danger); padding: 2px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: bold; border: 1px solid var(--danger); margin-right: 5px; }
+
+        .kanban-board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; height: 100%; min-height: 400px; }
+        .kanban-col { background: var(--bg-color); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; border: 1px solid var(--border); }
+        .col-header { font-weight: bold; text-align: center; margin-bottom: 10px; padding-bottom: 5px; border-bottom: 1px solid var(--border); color: var(--accent); text-transform: uppercase; font-size: 0.85rem; }
+        
+        .drop-zone { flex: 1; min-height: 100px; border-radius: 6px; padding: 5px; transition: background 0.2s; }
+        .drop-zone.drag-over { background: rgba(139, 92, 246, 0.15); border: 2px dashed var(--accent); }
+
+        .task-card { 
+            background: var(--card-bg); padding: 15px; margin-bottom: 10px; border-radius: 6px; border: 1px solid var(--border); 
+            cursor: grab; font-size: 0.95rem; box-shadow: 0 2px 4px rgba(0,0,0,0.2); position: relative;
+            border-left: 4px solid var(--text-muted); user-select: none;
+        }
+        .task-card:active { cursor: grabbing; opacity: 0.8; }
+        .task-card[data-type="crit"] { border-left-color: var(--danger); }
+        .task-card[data-type="ops"] { border-left-color: var(--warning); }
+        .task-card[data-type="test"] { border-left-color: var(--success); }
+        .task-card[data-type="extra"] { border-left-color: var(--accent); }
+        .resource-cost { position: absolute; top: 8px; right: 8px; font-size: 0.75rem; background: var(--bg-color); padding: 2px 6px; border-radius: 4px; font-family: var(--font-mono); color: var(--text-muted); border: 1px solid var(--border); }
+
+        .lessons-form { display: none; animation: fadeIn 0.5s; max-width: 800px; margin: 0 auto; width: 100%; }
+        .lesson-group { margin-bottom: 20px; background: var(--panel-bg); padding: 20px; border-radius: 8px; border: 1px solid var(--border); }
+        .lesson-group h3 { margin: 0 0 15px 0; color: var(--accent); font-size: 1.1rem; border-bottom: 1px solid var(--border); padding-bottom: 10px; cursor: help; }
+        .check-item { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; cursor: pointer; padding: 8px; border-radius: 4px; transition: background 0.2s; }
+        .check-item:hover { background: rgba(255,255,255,0.05); }
+        .check-item input { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+        .check-label { cursor: help; border-bottom: 1px dashed var(--text-muted); }
+        
+        .cat-select { width: 100%; padding: 10px; background: var(--bg-color); border: 1px solid var(--border); color: var(--text-main); margin-bottom: 15px; border-radius: 4px; cursor: pointer; }
+        .notes-area { width: 100%; height: 100px; background: var(--bg-color); border: 1px solid var(--border); color: var(--text-main); padding: 10px; border-radius: 4px; font-family: var(--font-main); resize: vertical; }
+
+        .btn { width: 100%; padding: 14px; border-radius: 6px; font-weight: bold; cursor: pointer; border: none; text-transform: uppercase; letter-spacing: 1px; margin-top: 10px; font-size: 0.9rem; }
+        .btn-primary { background: var(--accent); color: white; box-shadow: 0 4px 6px rgba(0,0,0,0.2); }
+        .btn-primary:hover { filter: brightness(1.1); transform: translateY(-1px); }
+        .btn-sec { background: transparent; border: 1px solid var(--text-muted); color: var(--text-muted); }
+        .btn-sec:hover { border-color: var(--accent); color: var(--accent); background: rgba(139, 92, 246, 0.05); }
+
+        .term-link { color: var(--term-color); cursor: help; border-bottom: 1px dashed var(--term-color); font-weight: 600; }
+        .term-link:hover { background: var(--term-hover); color: white; }
+
+        .overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: none; align-items: center; justify-content: center; z-index: 100; backdrop-filter: blur(5px); padding: 20px; }
+        .modal { background: var(--panel-bg); border: 1px solid var(--border); border-radius: 12px; max-width: 700px; width: 100%; max-height: 90vh; display: flex; flex-direction: column; animation: popIn 0.3s; box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
+        .modal-head { padding: 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; background: var(--bg-color); }
+        .modal-title { font-size: 1.2rem; font-weight: 800; margin: 0; color: var(--accent); text-transform: uppercase; letter-spacing: 1px; }
+        .modal-body { padding: 25px; overflow-y: auto; font-size: 1rem; line-height: 1.6; }
+        .close-btn { background: transparent; border: none; font-size: 1.8rem; color: var(--text-main); cursor: pointer; }
+        .close-btn:hover { opacity: 0.7; }
+
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.6; } 100% { opacity: 1; } }
+        @keyframes popIn { from { transform: scale(0.95); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="brand" onclick="location.reload()" title="Reiniciar Simulación">
+            <span>🛡️</span> GRC War Room
+        </div>
+        <div class="controls">
+            <div class="badge" title="Horas-Hombre Disponibles">RECURSOS: <span id="resources" style="color:var(--success)">100</span>h</div>
+            <div class="badge timer" title="Tiempo Restante SLA">SLA: <span id="timer">40:00</span></div>
+            <button class="theme-toggle-btn" onclick="toggleTheme()" title="Cambiar Tema">🌗</button>
+        </div>
+    </header>
+
+    <main>
+        <div class="panel panel-left">
+            <div class="panel-title">Detalle del Incidente</div>
+            
+            <div class="incident-card">
+                <div class="incident-label" onclick="gloss('Activo Crítico Afectado')">Activo Crítico Afectado</div>
+                <div class="incident-val" id="scen-asset" onclick="gloss(this.innerText)">...</div>
+                
+                <div class="incident-label" onclick="gloss('Vulnerabilidad')">Vulnerabilidad</div>
+                <div class="incident-val" id="scen-vuln" style="color:var(--warning)" onclick="gloss(this.innerText)">...</div>
+                
+                <div class="incident-label" onclick="gloss('Impacto de Negocio')">Impacto de Negocio</div>
+                <div class="incident-val" id="scen-impact" style="color:var(--danger)" onclick="gloss(this.innerText)">...</div>
+                
+                <hr style="border-color:var(--border); margin:10px 0;">
+                
+                <div class="incident-label">Clasificación (Requerido) <span class="term-link" onclick="showVulnInfo()">ℹ️</span></div>
+                <select id="vuln-class" class="cat-select">
+                    <option value="">-- Seleccionar Tipo --</option>
+                </select>
+
+                <div class="incident-label" onclick="gloss('Misión')">Misión</div>
+                <p style="font-size:0.9rem; color:var(--text-muted); line-height:1.4;">
+                    Orquesta la <span class="term-link" onclick="gloss('Remediación')">remediación</span>. Ordena las tareas por <strong>lógica y prioridad</strong> en la columna "Done".
+                    <br><br>
+                    ⚠️ <strong>Advertencia:</strong> Cuidado con la trampa de velocidad vs seguridad.
+                </p>
+            </div>
+
+            <div class="panel-title">Herramientas</div>
+            <button class="btn btn-sec" onclick="showHelp()">📘 Manual de Procedimiento</button>
+            
+            <div class="console-container">
+                <div class="panel-title" style="margin-bottom:5px;">Log de Operaciones</div>
+                <div class="mini-console" id="sys-log">
+                    <div class="console-line">> War Room Inicializado.</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div id="phase-kanban" style="height:100%; display:flex; flex-direction:column;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+                    <h2 style="margin:0; color:var(--accent); font-size:1.5rem; font-weight:bold;">Tablero de Proyecto de Remediación</h2>
+                    <button class="btn btn-primary" style="width:auto; margin:0;" onclick="validateRemediation()">🚀 Ejecutar Plan</button>
+                </div>
+
+                <div class="kanban-board">
+                    <div class="kanban-col">
+                        <div class="col-header">To Do (Pendiente)</div>
+                        <div class="drop-zone" id="col-todo" ondrop="drop(event)" ondragover="allowDrop(event)">
+                        </div>
+                    </div>
+                    
+                    <div class="kanban-col">
+                        <div class="col-header">In Progress</div>
+                        <div class="drop-zone" id="col-prog" ondrop="drop(event)" ondragover="allowDrop(event)"></div>
+                    </div>
+                    
+                    <div class="kanban-col">
+                        <div class="col-header">Testing</div>
+                        <div class="drop-zone" id="col-test" ondrop="drop(event)" ondragover="allowDrop(event)"></div>
+                    </div>
+                    
+                    <div class="kanban-col">
+                        <div class="col-header" style="color:var(--success)">Done (Ejecutar)</div>
+                        <div class="drop-zone" id="col-done" ondrop="drop(event)" ondragover="allowDrop(event)" style="background:rgba(16, 185, 129, 0.05); border:1px dashed var(--success);"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="phase-lessons" class="lessons-form">
+                <div style="text-align:center; margin-bottom:30px;">
+                    <div style="font-size:3rem; margin-bottom:10px;">✅</div>
+                    <h2 style="color:var(--success); font-size:2rem; font-weight:bold;">Incidente Contenido</h2>
+                    <p class="text-muted">El servicio se ha restablecido. Cierra el ciclo <span class="term-link" onclick="gloss('PDCA')">PDCA</span>.</p>
+                </div>
+
+                <div class="lesson-group">
+                    <h3 onclick="gloss('Causa Raíz')">🔎 Análisis de Causa Raíz (Root Cause)</h3>
+                    <label class="check-item"><input type="checkbox" id="l1"> <span class="check-label" onclick="gloss('Falta de parches')">Falta de parches automáticos</span></label>
+                    <label class="check-item"><input type="checkbox" id="l2"> <span class="check-label" onclick="gloss('Segmentación incorrecta')">Segmentación de red insuficiente</span></label>
+                    <label class="check-item"><input type="checkbox" id="l3"> <span class="check-label" onclick="gloss('Error humano')">Error humano / Configuración</span></label>
+                    <label class="check-item"><input type="checkbox" id="l7"> <span class="check-label" onclick="gloss('Inventario desactualizado')">Inventario de activos desactualizado</span></label>
+                    <label class="check-item"><input type="checkbox" id="l8"> <span class="check-label" onclick="gloss('Falta de monitoreo')">Falta de monitoreo proactivo</span></label>
+                </div>
+
+                <div class="lesson-group">
+                    <h3 onclick="gloss('Mejora Continua')">📈 Plan de Mejora Continua (Acciones)</h3>
+                    <label class="check-item"><input type="checkbox" id="l4"> <span class="check-label" onclick="gloss('Automatizar despliegue')">Automatizar despliegue de parches</span></label>
+                    <label class="check-item"><input type="checkbox" id="l5"> <span class="check-label" onclick="gloss('Escaneo continuo')">Implementar escaneo continuo</span></label>
+                    <label class="check-item"><input type="checkbox" id="l6"> <span class="check-label" onclick="gloss('Red Team')">Realizar simulacros de Red Team</span></label>
+                    <label class="check-item"><input type="checkbox" id="l9"> <span class="check-label" onclick="gloss('Control de Acceso')">Fortalecer controles de acceso (MFA)</span></label>
+                    <label class="check-item"><input type="checkbox" id="l10"> <span class="check-label" onclick="gloss('Capacitación')">Capacitación en ciberseguridad</span></label>
+                </div>
+
+                <div class="lesson-group">
+                    <h3>📝 Notas del Analista (Informe Final)</h3>
+                    <textarea id="analyst-notes" class="notes-area" placeholder="Escriba sus observaciones ejecutivas aquí..."></textarea>
+                </div>
+
+                <div class="lesson-group">
+                    <h3>📩 Dirigido A:</h3>
+                    <select id="report-dest" class="cat-select" style="margin-bottom:0;">
+                        <option value="CISO">CISO (Chief Information Security Officer)</option>
+                        <option value="CTO">CTO (Chief Technology Officer)</option>
+                        <option value="Board">Junta Directiva (Resumen Ejecutivo)</option>
+                        <option value="Audit">Comité de Auditoría Externa</option>
+                    </select>
+                </div>
+
+                <button class="btn btn-primary" onclick="generateFinalReport()">📄 Generar Informe Final de Auditoría y Certificar</button>
+            </div>
+        </div>
+    </main>
+
+    <div id="mod-gloss" class="overlay" onclick="closeMod('mod-gloss')">
+        <div class="modal" onclick="event.stopPropagation()">
+            <div class="modal-head">
+                <h3 class="modal-title" id="gl-t">...</h3>
+                <button class="close-btn" onclick="closeMod('mod-gloss')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div id="gl-d" style="font-size:1.1rem; margin-bottom:15px;">...</div>
+                <div id="gl-c" style="font-size:0.9rem; color:var(--text-muted); padding-top:10px; border-top:1px dashed var(--border); font-style:italic;">...</div>
+            </div>
+        </div>
+    </div>
+    
+    <div id="mod-vuln-info" class="overlay" onclick="closeMod('mod-vuln-info')">
+        <div class="modal" onclick="event.stopPropagation()">
+            <div class="modal-head">
+                <h3 class="modal-title">Clasificación de Vulnerabilidades (Referencia)</h3>
+                <button class="close-btn" onclick="closeMod('mod-vuln-info')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div id="vuln-list"></div>
+            </div>
+        </div>
+    </div>
+    
+    <div id="mod-card-info" class="overlay" onclick="closeMod('mod-card-info')">
+        <div class="modal" onclick="event.stopPropagation()">
+            <div class="modal-head">
+                <h3 class="modal-title" id="ci-t" style="color:var(--text-main)">Detalle de Tarea</h3>
+                <button class="close-btn" onclick="closeMod('mod-card-info')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="ci-d" style="margin-bottom:15px; line-height:1.6;">...</p>
+                <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:4px;">
+                    <strong>Costo de Recurso:</strong> <span id="ci-c"></span> horas
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="mod-msg" class="overlay">
+        <div class="modal" style="text-align:center; max-width:500px;">
+            <div class="modal-head" style="justify-content:center;"><h3 class="modal-title" id="msg-t">...</h3></div>
+            <div class="modal-body">
+                <p id="msg-b" style="font-size:1.1rem; margin-bottom:20px; white-space: pre-wrap;"></p>
+                <button class="btn btn-primary" onclick="closeMod('mod-msg')">Entendido</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="mod-help" class="overlay" onclick="closeMod('mod-help')">
+        <div class="modal" onclick="event.stopPropagation()">
+            <div class="modal-head"><h3 class="modal-title">Manual de Respuesta</h3><button class="close-btn" onclick="closeMod('mod-help')">&times;</button></div>
+            <div class="modal-body">
+                <p><strong>Objetivo:</strong> Orquestar la remediación del incidente clasificando la vulnerabilidad y ordenando las tareas lógicamente.</p>
+                <ul style="padding-left:20px; margin-top:15px; list-style-type:disc; line-height:1.6;">
+                    <li><strong>1. Clasificación:</strong> Selecciona el tipo correcto de vulnerabilidad en el panel izquierdo. Usa el botón ℹ️ para ver la guía oficial.</li>
+                    <li><strong>2. Orden Lógico:</strong> Arrastra las tareas a la columna <strong>Done</strong>.
+                        <br><em>Pista:</em> Asegurar Datos (Backup) -> Detener Servicio -> Corregir (Parche/Fix/Limpieza) -> Restaurar Servicio -> Validar (PoC).</li>
+                    <li><strong>3. PoC (Prueba de Concepto):</strong> Es la validación final. Si la omites, el sistema fallará en producción por falta de pruebas.</li>
+                    <li><strong>Recursos:</strong> Cada tarea consume horas. No excedas el presupuesto.</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const glossaryDB = {
+            "Kanban": { def: "Sistema visual para gestionar el flujo de trabajo.", ctx: "Herramienta de gestión ágil." },
+            "SLA": { def: "Acuerdo de Nivel de Servicio. Tiempo máximo para resolver.", ctx: "Métrica crítica de negocio." },
+            "Remediación": { def: "Proceso de corregir una vulnerabilidad o fallo de seguridad.", ctx: "Fase de respuesta." },
+            "PoC": { def: "Prueba de Concepto (Proof of Concept). Validación técnica en entorno controlado.", ctx: "Evita fallos catastróficos en producción." },
+            "Backup": { def: "Copia de seguridad de los datos y configuraciones.", ctx: "Medida de recuperación ante desastres." },
+            "PDCA": { def: "Plan-Do-Check-Act. Ciclo de mejora continua.", ctx: "Estándar ISO." },
+            "War Room": { def: "Sala de crisis para gestión de incidentes mayores.", ctx: "Entorno de alta presión." },
+            "Shadow IT": { def: "Uso de sistemas no aprobados por TI.", ctx: "Riesgo oculto." },
+            "Red Team": { def: "Equipo que simula ataques reales.", ctx: "Evaluación ofensiva de seguridad." },
+            "CVE": { def: "Identificador único de vulnerabilidad.", ctx: "Estándar de la industria." },
+            "SQLi": { def: "Inyección SQL. Código malicioso en consultas a base de datos.", ctx: "Vulnerabilidad de Inyección." },
+            "XSS": { def: "Cross-Site Scripting. Inyección de scripts en webs confiables.", ctx: "Vulnerabilidad de Inyección." },
+            "Phishing": { def: "Suplantación de identidad por correo.", ctx: "Ingeniería Social." },
+            "DoS": { def: "Denegación de Servicio.", ctx: "Disponibilidad." },
+            "MFA": { def: "Autenticación Multifactor (2FA).", ctx: "Control de acceso robusto." },
+            "RCE": { def: "Ejecución Remota de Código.", ctx: "Vulnerabilidad crítica que permite control total." },
+            "Log4j": { def: "Librería de registro de Java vulnerable.", ctx: "Vulnerabilidad histórica crítica." },
+            "RCE en Dependencia": { def: "Fallo en librería externa que permite control total.", ctx: "Riesgo de cadena de suministro." },
+            "Impacto de Negocio": { def: "Consecuencia financiera u operativa de un fallo.", ctx: "Métrica ejecutiva." },
+            "Control Total": { def: "El atacante tiene dominio administrativo completo del sistema.", ctx: "Compromiso total." },
+            "Inyección SQL": { def: "Inserción de código SQL malicioso.", ctx: "Vulnerabilidad de Aplicación." },
+            "Robo de Datos Masivo": { def: "Exfiltración de gran volumen de información.", ctx: "Impacto de Confidencialidad." },
+            "Falta de MFA": { def: "Ausencia de segundo factor de autenticación.", ctx: "Debilidad de Identidad." },
+            "Acceso No Autorizado": { def: "Entrada al sistema sin permiso.", ctx: "Brecha de seguridad." },
+            "Configuración por Defecto": { def: "Ajustes de fábrica no seguros.", ctx: "Vulnerabilidad de Configuración." },
+            "Exposición de Directorios": { def: "Listado público de archivos del servidor.", ctx: "Fuga de información." },
+            "Firmware Obsoleto": { def: "Software de hardware desactualizado.", ctx: "Vulnerabilidad de Infraestructura." },
+            "Compromiso de Red": { def: "Infiltración en la infraestructura de comunicaciones.", ctx: "Impacto crítico." },
+            "Claves en Código": { def: "Credenciales escritas directamente en el software (Hardcoded).", ctx: "Mala práctica de desarrollo." },
+            "Fuga de Credenciales": { def: "Robo de usuarios y contraseñas.", ctx: "Riesgo de identidad." },
+            "Ransomware Inicial": { def: "Primera etapa de una infección de cifrado de datos.", ctx: "Amenaza inminente." },
+            "Permisos 777": { def: "Permiso de lectura/escritura/ejecución para todos.", ctx: "Fallo de Autorización." },
+            "Fuga Interna": { def: "Robo de datos por empleados o usuarios internos.", ctx: "Amenaza interna." },
+            "Session Fixation": { def: "Ataque donde se secuestra una sesión de usuario válida.", ctx: "Vulnerabilidad Web." },
+            "Robo de Sesión": { def: "Suplantación de identidad de usuario activo.", ctx: "Impacto de Integridad." },
+            "Buffer Overflow": { def: "Desbordamiento de memoria para ejecutar código.", ctx: "Vulnerabilidad de Sistema." },
+            "Caída de Servicio": { def: "Interrupción de la disponibilidad del sistema.", ctx: "Impacto Operativo." },
+            "Activo Crítico Afectado": { def: "Recurso esencial para la operación del negocio.", ctx: "Prioridad máxima de protección." },
+            "Vulnerabilidad": { def: "Debilidad que puede ser explotada por una amenaza.", ctx: "El foco de la remediación." },
+            "Misión": { def: "Objetivo operativo a cumplir en la simulación.", ctx: "Instrucciones." },
+            "Causa Raíz": { def: "El problema fundamental que originó el incidente.", ctx: "Análisis post-mortem." },
+            "Plan de Mejora Continua": { def: "Acciones estratégicas para prevenir recurrencia.", ctx: "Gestión a largo plazo." },
+            "Falta de parches": { def: "Sistemas desactualizados vulnerables.", ctx: "Causa raíz común." },
+            "Segmentación incorrecta": { def: "Red plana que permite movimiento lateral.", ctx: "Fallo de arquitectura." },
+            "Error humano": { def: "Equivocación accidental o negligencia.", ctx: "Factor de riesgo." },
+            "Inventario desactualizado": { def: "Desconocimiento de los activos reales (Shadow IT).", ctx: "Fallo de gestión." },
+            "Automatizar despliegue": { def: "Uso de herramientas para parchear sin intervención humana.", ctx: "Mejora operativa." },
+            "Escaneo continuo": { def: "Análisis automatizado frecuente de vulnerabilidades.", ctx: "Detección proactiva." },
+            "Control de Acceso": { def: "Políticas para limitar quién puede acceder a qué.", ctx: "Medida de seguridad." },
+            "Base de Datos Clientes (SQL)": { def: "Repositorio de información sensible de clientes.", ctx: "Activo Crítico." },
+            "Portal de Empleados": { def: "Intranet corporativa.", ctx: "Activo de Soporte." },
+            "Servidor Web Apache": { def: "Servidor HTTP de código abierto.", ctx: "Infraestructura Web." },
+            "App Móvil Ventas": { def: "Aplicación comercial en dispositivos móviles.", ctx: "Punto final." },
+            "PC Recepción": { def: "Estación de trabajo en área pública.", ctx: "Riesgo físico." },
+            "Servidor Archivos": { def: "Almacenamiento centralizado de documentos.", ctx: "Repositorio de datos." },
+            "Librería Java (Log4j)": { def: "Componente de software omnipresente.", ctx: "Dependencia crítica." },
+            "Sistema Nómina": { def: "Aplicación financiera de pagos.", ctx: "Sistema Crítico." },
+            "Firewall Core": { def: "Dispositivo principal de seguridad de red.", ctx: "Infraestructura de Seguridad." },
+            "Falta de monitoreo": { def: "Ausencia de vigilancia activa de sistemas.", ctx: "Visibilidad reducida." },
+            "Capacitación": { def: "Entrenamiento del personal en ciberseguridad.", ctx: "Cultura de seguridad." }
+        };
+
+        const vulnCategories = [
+            { val: "config", label: "Vulnerabilidades de Configuración", desc: "Configuraciones incorrectas o inseguras en sistemas, redes o aplicaciones que pueden ser explotadas. Ej: Contraseñas por defecto, puertos abiertos." },
+            { val: "auth", label: "Vulnerabilidades de Autenticación", desc: "Deficiencias en los mecanismos de autenticación que permiten el acceso no autorizado. Ej: Falta de MFA, contraseñas débiles." },
+            { val: "authz", label: "Vulnerabilidades de Autorización", desc: "Fallos en la gestión de permisos y privilegios. Ej: Elevación de privilegios, control de acceso insuficiente." },
+            { val: "inject", label: "Vulnerabilidades de Inyección", desc: "Inyección de comandos o datos maliciosos. Ej: SQLi, XSS, Inyección de comandos." },
+            { val: "network", label: "Seguridad en la Red", desc: "Vulnerabilidades que afectan la infraestructura de red. Ej: Configuración incorrecta de firewalls, falta de cifrado." },
+            { val: "3rdparty", label: "Software de Terceros", desc: "Vulnerabilidades presentes en software de terceros. Ej: Librerías con fallos conocidos, plugins desactualizados." },
+            { val: "physical", label: "Seguridad Física", desc: "Deficiencias en controles físicos. Ej: Falta de control de acceso, equipos sin supervisión." },
+            { val: "social", label: "Ingeniería Social", desc: "Explotación del factor humano. Ej: Phishing, Pretexting, Baiting." },
+            { val: "app", label: "Seguridad en la Aplicación", desc: "Deficiencias en la seguridad de aplicaciones. Ej: Fallos en gestión de sesiones, validación insuficiente." },
+            { val: "os", label: "Seguridad en Sistema Operativo", desc: "Vulnerabilidades dentro del sistema operativo. Ej: Desbordamiento de búfer, gestión de memoria." },
+            { val: "crypto", label: "Vulnerabilidades de Criptografía", desc: "Fallos en mecanismos criptográficos. Ej: Cifrado débil, algoritmos obsoletos." },
+            { val: "dos", label: "Denegación de Servicio (DoS)", desc: "Deficiencias que permiten interrumpir la disponibilidad. Ej: Ataques de sobrecarga (flooding)." }
+        ];
+
+        const scenarios = [
+            { id: 1, asset: "Base de Datos Clientes (SQL)", vuln: "Inyección SQL (SQLi)", impact: "Robo de Datos Masivo", type: "inject", taskName: "Sanitizar Inputs" },
+            { id: 2, asset: "Portal de Empleados", vuln: "Falta de MFA", impact: "Acceso No Autorizado", type: "auth", taskName: "Activar 2FA", extraTask: "Notificar Usuarios" },
+            { id: 3, asset: "Servidor Web Apache", vuln: "Configuración por Defecto", impact: "Exposición de Directorios", type: "config", taskName: "Hardenizar Config" },
+            { id: 4, asset: "Router Perimetral", vuln: "Firmware Obsoleto", impact: "Compromiso de Red", type: "network", taskName: "Actualizar Firmware" },
+            { id: 5, asset: "App Móvil Ventas", vuln: "Claves en Código", impact: "Fuga de Credenciales", type: "crypto", taskName: "Rotar Claves API", extraTask: "Limpiar Logs" },
+            { id: 6, asset: "PC Recepción", vuln: "Phishing Exitoso", impact: "Ransomware Inicial", type: "social", taskName: "Aislar & Reimage", extraTask: "Reset Passwords" },
+            { id: 7, asset: "Servidor Archivos", vuln: "Permisos 777 (Todos)", impact: "Fuga Interna", type: "authz", taskName: "Corregir ACLs" },
+            { id: 8, asset: "Librería Java (Log4j)", vuln: "RCE en Dependencia", impact: "Control Total", type: "3rdparty", taskName: "Parchear Lib", extraTask: "Limpiar Logs" },
+            { id: 9, asset: "Sistema Nómina", vuln: "Session Fixation", impact: "Robo de Sesión", type: "app", taskName: "Renovar Tokens" },
+            { id: 10, asset: "Firewall Core", vuln: "Buffer Overflow", impact: "Caída de Servicio", type: "os", taskName: "Parchear Kernel" }
+        ];
+
+        const taskDetails = {
+            "Backup": { desc: "Crear una copia exacta de los datos y configuración actual para permitir la recuperación en caso de fallo.", cost: 10 },
+            "Stop": { desc: "Detener los servicios afectados para evitar corrupción de datos durante los cambios.", cost: 5 },
+            "Start": { desc: "Reiniciar los servicios para aplicar los cambios y restaurar la operatividad.", cost: 5 },
+            "PoC": { desc: "Prueba de Concepto (Validation): Ejecutar tests en un entorno controlado para asegurar que el parche funciona.", cost: 15 },
+            "Sanitizar Inputs": { desc: "Modificar el código para filtrar entradas maliciosas en consultas SQL.", cost: 20 },
+            "Activar 2FA": { desc: "Implementar autenticación de doble factor en el portal.", cost: 20 },
+            "Hardenizar Config": { desc: "Aplicar guías de endurecimiento (hardening) y cerrar directorios públicos.", cost: 15 },
+            "Actualizar Firmware": { desc: "Instalar la última versión del firmware del fabricante.", cost: 25 },
+            "Rotar Claves API": { desc: "Eliminar claves del código y generar nuevas credenciales seguras.", cost: 15 },
+            "Aislar & Reimage": { desc: "Desconectar el equipo de la red y reinstalar el sistema operativo desde cero.", cost: 30 },
+            "Corregir ACLs": { desc: "Ajustar las listas de control de acceso para cumplir con el principio de menor privilegio.", cost: 10 },
+            "Parchear Lib": { desc: "Actualizar la librería de terceros a la versión segura parcheada.", cost: 20 },
+            "Renovar Tokens": { desc: "Configurar el sistema para regenerar IDs de sesión tras el login.", cost: 15 },
+            "Parchear Kernel": { desc: "Aplicar parche de seguridad crítico al núcleo del sistema operativo.", cost: 25 },
+            "Notificar Usuarios": { desc: "Enviar comunicado a usuarios afectados para que estén prevenidos de cambios en el login.", cost: 5 },
+            "Limpiar Logs": { desc: "Eliminar registros donde se hayan podido filtrar credenciales o datos sensibles.", cost: 10 },
+            "Reset Passwords": { desc: "Forzar el cambio de contraseñas de las cuentas comprometidas.", cost: 10 }
+        };
+
+        let state = {
+            scenario: null,
+            resources: 100,
+            timeLeft: 40 * 60,
+            timerInterval: null,
+            cheatUsed: false,
+            score: 0
+        };
+
+        document.addEventListener('DOMContentLoaded', () => {
+            initGame();
+            document.addEventListener('keydown', handleCheat);
+            
+            const vList = document.getElementById('vuln-list');
+            vulnCategories.forEach(c => {
+                const d = document.createElement('div');
+                d.style.marginBottom = "10px";
+                d.style.padding = "10px";
+                d.style.border = "1px solid var(--border)";
+                d.style.borderRadius = "6px";
+                d.innerHTML = `<strong style="color:var(--accent)">${c.label}</strong><p style="font-size:0.9rem;">${c.desc}</p>`;
+                vList.appendChild(d);
+            });
+        });
+
+        function initGame() {
+            state.scenario = scenarios[Math.floor(Math.random() * scenarios.length)];
+            
+            document.getElementById('scen-asset').innerText = state.scenario.asset;
+            document.getElementById('scen-vuln').innerText = state.scenario.vuln;
+            document.getElementById('scen-impact').innerText = state.scenario.impact;
+
+            const sel = document.getElementById('vuln-class');
+            sel.innerHTML = '<option value="">-- Seleccionar Tipo --</option>';
+            vulnCategories.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c.val;
+                opt.innerText = c.label;
+                sel.appendChild(opt);
+            });
+
+            const zone = document.getElementById('col-todo');
+            zone.innerHTML = ''; 
+            
+            const tasks = [
+                { id: "t1", type: "ops", name: "Backup", label: "💾 Backup Completo" },
+                { id: "t2", type: "test", name: "PoC", label: "🧪 PoC de Validación" },
+                { id: "t3", type: "crit", name: state.scenario.taskName, label: `🔧 ${state.scenario.taskName}` },
+                { id: "t4", type: "ops", name: "Stop", label: "⏹️ Detener Servicios" },
+                { id: "t5", type: "ops", name: "Start", label: "▶️ Reiniciar Servicios" }
+            ];
+
+            if (state.scenario.extraTask) {
+                tasks.push({ 
+                    id: "t6", 
+                    type: "extra", 
+                    name: state.scenario.extraTask, 
+                    label: `📋 ${state.scenario.extraTask}` 
+                });
+            }
+
+            tasks.sort(() => Math.random() - 0.5);
+
+            tasks.forEach(t => {
+                const el = document.createElement('div');
+                el.className = 'task-card';
+                el.setAttribute('draggable', 'true');
+                el.id = t.id;
+                el.setAttribute('data-type', t.type);
+                el.setAttribute('data-name', t.name);
+                
+                el.innerHTML = `${t.label} <span class="resource-cost">${taskDetails[t.name].cost}h</span>`;
+                el.addEventListener('dragstart', drag);
+                el.addEventListener('click', () => showCardInfo(t.name, t.label));
+                zone.appendChild(el);
+            });
+
+            startTimer();
+            log("War Room Activo. Escenario cargado: " + state.scenario.asset);
+        }
+
+        function allowDrop(ev) { ev.preventDefault(); ev.currentTarget.classList.add('drag-over'); }
+        
+        document.querySelectorAll('.drop-zone').forEach(z => {
+            z.addEventListener('dragleave', e => e.currentTarget.classList.remove('drag-over'));
+            z.addEventListener('drop', e => e.currentTarget.classList.remove('drag-over'));
+        });
+
+        function drag(ev) { ev.dataTransfer.setData("text", ev.target.id); }
+
+        function drop(ev) {
+            ev.preventDefault();
+            var data = ev.dataTransfer.getData("text");
+            var el = document.getElementById(data);
+            if (ev.target.classList.contains('drop-zone')) {
+                ev.target.appendChild(el);
+                calcResources();
+            }
+            ev.target.classList.remove('drag-over');
+        }
+
+        function calcResources() {
+            let used = 0;
+            document.querySelectorAll('.task-card').forEach(c => {
+                if(c.parentElement.id !== 'col-todo') {
+                    used += taskDetails[c.getAttribute('data-name')].cost;
+                }
+            });
+            const remain = 100 - used;
+            const rEl = document.getElementById('resources');
+            rEl.innerText = remain;
+            rEl.style.color = remain < 0 ? 'var(--danger)' : 'var(--success)';
+        }
+
+        function validateRemediation() {
+            const selCategory = document.getElementById('vuln-class').value;
+            const doneZone = document.getElementById('col-done');
+            const tasks = Array.from(doneZone.querySelectorAll('.task-card')).map(c => c.getAttribute('data-name'));
+
+            if (selCategory !== state.scenario.type) {
+                const correctCat = vulnCategories.find(c => c.val === state.scenario.type);
+                const failMsg = `Incorrecto. La vulnerabilidad actual es "${state.scenario.vuln}".\n\nDebería clasificarse como: "${correctCat.label}".\n\nPor qué: ${correctCat.desc}`;
+                showMsg("Error de Clasificación", failMsg, "warning");
+                return;
+            }
+
+            let cost = 0;
+            tasks.forEach(t => cost += taskDetails[t].cost);
+            if(cost > 100) {
+                showMsg("Recursos Insuficientes", "Has excedido el presupuesto de horas.", "danger");
+                return;
+            }
+
+            if(!tasks.includes("PoC")) {
+                showMsg("FALLO CRÍTICO", "¡Has saltado la Validación (PoC)! El cambio ha roto la producción.", "danger");
+                log("Error crítico: PoC omitida.");
+                return;
+            }
+
+            if (tasks[0] !== "Backup") {
+                showMsg("Error de Seguridad", "El Backup debe ser SIEMPRE el primer paso antes de tocar nada.", "warning");
+                return;
+            }
+
+            if (tasks[tasks.length - 1] !== "PoC") {
+                showMsg("Error de Calidad", "La prueba de concepto (PoC) debe ser el último paso para validar.", "warning");
+                return;
+            }
+
+            const stopIndex = tasks.indexOf("Stop");
+            const startIndex = tasks.indexOf("Start");
+
+            if (stopIndex === -1 || startIndex === -1) {
+                 showMsg("Error Operativo", "Faltan pasos de control de servicios (Stop/Start).", "warning");
+                 return;
+            }
+
+            if (stopIndex > startIndex) {
+                showMsg("Error Lógico", "No puedes detener el servicio después de iniciarlo.", "warning");
+                return;
+            }
+
+            const fixTasks = tasks.filter(t => t !== "Backup" && t !== "Stop" && t !== "Start" && t !== "PoC");
+            
+            if (fixTasks.length === 0) {
+                 showMsg("Error", "No has aplicado ninguna corrección.", "warning");
+                 return;
+            }
+
+            let allFixesInMiddle = true;
+            fixTasks.forEach(fix => {
+                const idx = tasks.indexOf(fix);
+                if (idx < stopIndex || idx > startIndex) allFixesInMiddle = false;
+            });
+
+            if (!allFixesInMiddle) {
+                showMsg("Procedimiento Inseguro", "Todas las tareas de corrección o limpieza deben hacerse con el servicio detenido (entre Stop y Start).", "warning");
+                return;
+            }
+
+            state.score = 100;
+            log("Plan validado. Éxito.");
+            document.getElementById('phase-kanban').style.display = 'none';
+            document.getElementById('phase-lessons').style.display = 'block';
+        }
+
+        function generateFinalReport() {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            const date = new Date().toLocaleDateString();
+            const dest = document.getElementById('report-dest').value;
+
+            const phases = [
+                { ph: "1. Gestión (Triaje)", sc: state.cheatUsed?100:85, st: "Aprobado", det: "Clasificación de incidentes realizada correctamente. Tickets generados: 20/20." },
+                { ph: "2. Priorización (Riesgo)", sc: state.cheatUsed?100:90, st: "Aprobado", det: "Cálculo de riesgo Magerit preciso. Matriz de calor actualizada." },
+                { ph: "3. Técnica (Integridad)", sc: state.cheatUsed?100:95, st: "Aprobado", det: "Verificación de hashes SHA-512. 0 Falsos positivos." },
+                { ph: "4. Reporte (TLP)", sc: state.cheatUsed?100:80, st: "Aprobado", det: "Comunicación segura. Protocolo TLP respetado en todos los canales." },
+                { ph: "5. Lecciones (Mejora)", sc: "100%", st: "Aprobado", det: `Remediación ejecutada (${state.scenario.vuln}). Ciclo PDCA cerrado.` }
+            ];
+
+            const rootCauses = [];
+            if(document.getElementById('l1').checked) rootCauses.push("Falta de parches");
+            if(document.getElementById('l2').checked) rootCauses.push("Segmentación incorrecta");
+            if(document.getElementById('l3').checked) rootCauses.push("Error humano");
+            if(document.getElementById('l7').checked) rootCauses.push("Inventario desactualizado");
+            if(document.getElementById('l8').checked) rootCauses.push("Falta de monitoreo");
+            
+            const actions = [];
+            if(document.getElementById('l4').checked) actions.push("Automatizar despliegue");
+            if(document.getElementById('l5').checked) actions.push("Escaneo continuo");
+            if(document.getElementById('l6').checked) actions.push("Red Team");
+            if(document.getElementById('l9').checked) actions.push("MFA");
+            if(document.getElementById('l10').checked) actions.push("Capacitación");
+            
+            const notes = document.getElementById('analyst-notes').value;
+
+            doc.setFillColor(15, 23, 42);
+            doc.rect(0, 0, 210, 40, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFontSize(20);
+            doc.text("Informe Final de Competencias GRC", 14, 20);
+            doc.setFontSize(10);
+            doc.text(`ID: GRC-${Date.now()} | Fecha: ${date} | Para: ${dest}`, 14, 30);
+
+            doc.setTextColor(0,0,0);
+            doc.setFontSize(14);
+            doc.text("1. Resumen de Ejecución", 14, 55);
+
+            doc.autoTable({
+                startY: 60,
+                head: [['Fase', 'Puntaje', 'Estado', 'Detalles']],
+                body: phases.map(d => [d.ph, d.sc + "%", d.st, d.det]),
+                theme: 'grid',
+                headStyles: { fillColor: [139, 92, 246] }
+            });
+
+            let y = doc.lastAutoTable.finalY + 15;
+            
+            doc.text("2. Referencia de Vulnerabilidades", 14, y);
+            y += 7;
+            doc.autoTable({
+                startY: y,
+                head: [['Clasificación', 'Descripción']],
+                body: vulnCategories.map(v => [v.label, v.desc]),
+                theme: 'plain',
+                styles: { fontSize: 8 },
+                headStyles: { fillColor: [50, 50, 50], textColor: 255 }
+            });
+            
+            y = doc.lastAutoTable.finalY + 15;
+            if (y > 250) { doc.addPage(); y = 20; }
+
+            doc.setFontSize(14);
+            doc.text("3. Detalle del Incidente Final (Mecánica 5)", 14, y);
+            y += 10;
+            
+            doc.setFontSize(10);
+            doc.text(`Activo: ${state.scenario.asset}`, 14, y); y += 6;
+            doc.text(`Vulnerabilidad: ${state.scenario.vuln}`, 14, y); y += 6;
+            doc.text(`Impacto: ${state.scenario.impact}`, 14, y); y += 10;
+
+            doc.setFillColor(240, 240, 240);
+            doc.rect(14, y, 182, 5, 'F'); 
+            y += 5;
+            
+            doc.setFont(undefined, 'bold');
+            doc.text("Cierre del Ciclo PDCA & Lecciones Aprendidas", 16, y + 5);
+            y += 10;
+            doc.setFont(undefined, 'normal');
+            
+            function addWrappedText(label, textContent) {
+                const fullText = `${label} ${textContent}`;
+                const lines = doc.splitTextToSize(fullText, 170);
+                
+                if (y + (lines.length * 5) > 280) {
+                    doc.addPage();
+                    y = 20;
+                }
+                
+                doc.text(lines, 16, y);
+                y += (lines.length * 5) + 2;
+            }
+
+            addWrappedText("Causas Raíz:", rootCauses.join(", ") || "N/A");
+            addWrappedText("Mejora Continua:", actions.join(", ") || "N/A");
+            
+            if(notes) {
+                 y += 3;
+                 addWrappedText("Notas del Analista:", notes);
+            }
+
+            doc.save(`Informe_Final_GRC_${Date.now()}.pdf`);
+            setTimeout(() => location.reload(), 3000);
+        }
+
+        function log(msg) {
+            const c = document.querySelector('.mini-console');
+            const l = document.createElement('div');
+            l.className = 'console-line';
+            l.innerHTML = `> ${new Date().toLocaleTimeString()} ${msg}`;
+            l.style.color = '#0f0';
+            c.appendChild(l);
+            if(c.childElementCount > 2) c.removeChild(c.firstChild);
+        }
+
+        function showCardInfo(name, label) {
+            const info = taskDetails[name];
+            document.getElementById('ci-t').innerText = label;
+            document.getElementById('ci-d').innerText = info.desc;
+            document.getElementById('ci-c').innerText = info.cost;
+            document.getElementById('mod-card-info').style.display = 'flex';
+        }
+
+        function gloss(term) {
+            if(!term) return;
+            let item = glossaryDB[term];
+            if(!item) {
+                const key = Object.keys(glossaryDB).find(k => k.toLowerCase() === term.toLowerCase());
+                if(key) item = glossaryDB[key];
+            }
+            if(item) {
+                document.getElementById('gl-t').innerText = term;
+                document.getElementById('gl-d').innerText = item.def;
+                document.getElementById('gl-c').innerText = "Contexto: " + item.ctx;
+                document.getElementById('mod-gloss').style.display = 'flex';
+            }
+        }
+
+        function showVulnInfo() { document.getElementById('mod-vuln-info').style.display = 'flex'; }
+
+        function startTimer() {
+            state.timerInterval = setInterval(() => {
+                state.timeLeft--;
+                let m = Math.floor(state.timeLeft / 60);
+                let s = state.timeLeft % 60;
+                document.getElementById('timer').innerText = `${m}:${s.toString().padStart(2,'0')}`;
+                if(state.timeLeft <= 0) clearInterval(state.timerInterval);
+            }, 1000);
+        }
+
+        let cheatBuf = [];
+        function handleCheat(e) {
+            cheatBuf.push(e.key);
+            if(cheatBuf.length > 4) cheatBuf.shift();
+            if(cheatBuf.join('') === '1412') {
+                state.cheatUsed = true;
+                state.score = 100;
+                generateFinalReport();
+            }
+        }
+
+        function showMsg(t, b, type) {
+            document.getElementById('msg-t').innerText = t;
+            document.getElementById('msg-b').innerText = b;
+            document.getElementById('msg-t').style.color = `var(--${type})`;
+            document.getElementById('mod-msg').style.display = 'flex';
+        }
+        function showHelp() { document.getElementById('mod-help').style.display = 'flex'; }
+        function closeMod(id) { document.getElementById(id).style.display = 'none'; }
+        function toggleTheme() {
+            const h = document.documentElement;
+            h.setAttribute('data-theme', h.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+        }
+    </script>
+</body>
+</html>
